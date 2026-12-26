@@ -359,6 +359,12 @@ export class Renderer {
 
   private ensureUnit(u: Unit): UnitModel {
     let m = this.units.get(u.id);
+    // Модель могла бути знищена разом із моделлю носія (діти вузла) — перебудувати.
+    if (m && m.root.isDisposed()) {
+      this.units.delete(u.id);
+      this.beams.delete(u.id);
+      m = undefined;
+    }
     if (!m) {
       m = buildUnitModel(this.scene, this.sideMat(u.side), u, this.lookOf(u));
       for (const mesh of m.meshes) {
@@ -380,6 +386,7 @@ export class Renderer {
     this.syncDrones();
     for (const u of s.units) {
       const m = this.ensureUnit(u);
+      if (this.placeCarried(u, m)) continue;
       const visible = u.pos !== null && (u.side === this.viewSide || sideSees(s, this.viewSide, u.id) || u.status === 'dead' || u.status === 'captured') && u.pos.z <= this.viewLevel;
       const seenEnemyDead = u.side !== this.viewSide && u.status !== 'active' && !!s.contacts[this.viewSide][u.id];
       m.root.setEnabled(visible || (seenEnemyDead && u.pos !== null && u.pos.z <= this.viewLevel));
@@ -1054,6 +1061,11 @@ export class Renderer {
     const m = this.units.get(id) ?? (u ? this.ensureUnit(u) : undefined);
     if (m && u) m.root.metadata = { nvgUp: !!u.nvgUp };
     if (!u || !m) return;
+    if (this.placeCarried(u, m)) return;
+    if (u.carrying) {
+      const c = this.state.units.find((x) => x.id === u.carrying);
+      if (c) this.placeCarried(c, this.ensureUnit(c));
+    }
     if (!u.pos) {
       m.root.setEnabled(false);
       return;
@@ -1061,6 +1073,39 @@ export class Renderer {
     m.root.position = cellWorld(u.pos, groundHeight(this.state.map, u.pos));
     applyPose(m, u.stance, u.weaponState, u.status);
     this.updateBeam(u, m);
+  }
+
+  /**
+   * Поранений / полонений на плечах бійця: модель кріпиться до носія («пожежний» хват — поперек плечей).
+   * Повертає true, якщо боєць зараз несений (і вже розміщений).
+   */
+  private placeCarried(u: Unit, m: UnitModel): boolean {
+    if (!u.carriedBy) {
+      if (m.root.parent) {
+        m.root.parent = null;
+        m.root.scaling.setAll(1);
+      }
+      return false;
+    }
+    const carrier = this.state.units.find((x) => x.id === u.carriedBy);
+    const cm = carrier ? this.ensureUnit(carrier) : undefined;
+    if (!carrier || !cm) {
+      m.root.setEnabled(false);
+      return true;
+    }
+    m.root.parent = cm.root;
+    m.root.scaling.setAll(0.92);
+    m.root.rotation.set(0, Math.PI / 2, 0);
+    m.root.position.set(0.0, carrier.stance === 'crouched' ? 0.62 : carrier.stance === 'prone' ? 0.12 : 0.86, -0.04);
+    applyPose(m, 'standing', 'carry', 'down');
+    m.body.position.set(0, 0, 0.6); // центр тіла — на плечах носія
+    m.pool.setEnabled(false);
+    m.weapon.setEnabled(false);
+    m.root.setEnabled(cm.root.isEnabled());
+    const s = this.state;
+    const identified = u.side === this.viewSide || s.revealAll || carrier.side === this.viewSide || s.contacts[this.viewSide][u.id]?.identified;
+    for (const mesh of m.meshes) mesh.material = identified ? this.sideMat(u.side) : this.silhouetteMat;
+    return true;
   }
 
   private face(m: UnitModel, from: Vector3, to: Vector3): void {

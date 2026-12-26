@@ -95,11 +95,13 @@ export function buildUnitModel(scene: Scene, mat: StandardMaterial, u: Unit, loo
       part(scene, mat, n, 'leg', (g) => {
         camo(g, L.pants);
         g.prism(0, -0.125, 0.004, 0.155, 0.165, 0.25, 12, WHITE, V); // стегно
+        g.ellipsoid(0, -0.25, 0.004, 0.068, 0.06, 0.072, WHITE, 12, 7); // коліно
         g.prism(0, -0.355, 0, 0.125, 0.135, 0.21, 12, WHITE, V); // гомілка
         camo(g, false);
-        g.prism(0, -0.255, 0.07, 0.1, 0.06, 0.08, 6, black, V); // наколінник
+        g.ellipsoid(0, -0.255, 0.064, 0.05, 0.045, 0.028, black, 10, 6); // наколінник
         if (u.inventory.extraArmor?.some((a) => a.defId === 'leg_guards')) g.box(0, -0.13, 0.085, 0.14, 0.16, 0.035, gear);
-        g.prism(0, -0.445, 0.03, 0.13, 0.1, 0.23, 8, boots); // черевик
+        g.prism(0, -0.445, 0.0, 0.13, 0.1, 0.17, 10, boots); // черевик
+        g.ellipsoid(0, -0.452, 0.085, 0.064, 0.048, 0.07, boots, 12, 7); // носок
         g.box(0, -0.492, 0.03, 0.135, 0.018, 0.235, shade(boots, 0.55)); // підошва
         if (x < 0 && !L.civilian) g.box(-0.08, -0.11, 0.015, 0.03, 0.1, 0.09, gearDark); // кишеня
       }),
@@ -119,7 +121,8 @@ export function buildUnitModel(scene: Scene, mat: StandardMaterial, u: Unit, loo
       camo(g, L.jacket);
       g.prism(0, 0.17, 0, 0.305, 0.195, 0.13, 12, WHITE, V); // живіт
       g.prism(0, 0.32, 0.005, 0.345, 0.215, 0.2, 12, WHITE, V); // груди
-      g.prism(0, 0.415, 0, 0.13, 0.13, 0.4, 8, WHITE, 0, V); // плечі
+      for (const x of [-0.16, 0.16]) g.ellipsoid(x, 0.405, 0, 0.075, 0.07, 0.08, WHITE, 12, 8); // плечі (дельти)
+      g.ellipsoid(0, 0.425, 0, 0.17, 0.05, 0.1, WHITE, 14, 7); // трапеції
       camo(g, false);
       if (u.inventory.rig) {
         // Пояс рейнджера з підсумками.
@@ -203,28 +206,26 @@ export function buildUnitModel(scene: Scene, mat: StandardMaterial, u: Unit, loo
       }
       // ---- Шия й голова ----
       g.prism(0, 0.495, 0.005, 0.085, 0.09, 0.07, 12, skin, V); // шия
-      g.prism(0, 0.605, 0.01, 0.15, 0.17, 0.165, 12, skin, V); // голова
-      g.box(0, 0.53, 0.035, 0.11, 0.035, 0.1, skin); // щелепа
+      g.ellipsoid(0, 0.612, 0.008, 0.074, 0.09, 0.084, skin, 16, 10); // голова
+      g.ellipsoid(0, 0.55, 0.03, 0.055, 0.032, 0.055, skin, 12, 6); // щелепа
       g.box(0, 0.6, 0.095, 0.025, 0.04, 0.02, shade(skin, 0.92)); // ніс
       g.box(-0.035, 0.622, 0.085, 0.025, 0.012, 0.006, [0.16, 0.13, 0.1]); // очі
       g.box(0.035, 0.622, 0.085, 0.025, 0.012, 0.006, [0.16, 0.13, 0.1]);
       g.box(0, 0.642, 0.087, 0.1, 0.01, 0.006, hair); // брови
       for (const x of [-0.077, 0.077]) g.box(x, 0.605, 0.0, 0.012, 0.04, 0.03, shade(skin, 0.9)); // вуха
-      if (u.appearance.face % 3 === 0) g.prism(0, 0.545, 0.035, 0.13, 0.11, 0.06, 12, hair, V); // борода
+      if (u.appearance.face % 3 === 0) g.ellipsoid(0, 0.565, 0.025, 0.07, 0.05, 0.068, hair, 14, 7, 0, 0.6); // борода
       else if (u.appearance.face % 3 === 1) g.box(0, 0.572, 0.088, 0.065, 0.015, 0.01, hair); // вуса
-      g.prism(0, 0.6, -0.04, 0.15, 0.1, 0.12, 12, hair, V); // потилиця
+      g.ellipsoid(0, 0.618, -0.006, 0.078, 0.092, 0.084, hair, 16, 9, 0.5, 1, 0); // волосся/потилиця
       const mounts = (u.inventory.helmetMounts ?? []).map((m) => m.defId);
       if (u.inventory.helmet) {
         camo(g, L.helmetCover);
         if (L.helmet === 'ssh68') {
           // Радянська каска СШ-68: висока куля з невеликими полями.
-          g.prism(0, 0.675, 0.0, 0.2, 0.215, 0.09, 12, WHITE, V);
-          g.prism(0, 0.735, 0.0, 0.165, 0.18, 0.04, 12, WHITE, V);
-          g.prism(0, 0.632, 0.0, 0.225, 0.24, 0.016, 12, WHITE, V); // поля
+          g.ellipsoid(0, 0.632, 0.0, 0.107, 0.122, 0.115, WHITE, 18, 9, 0.5, 1);
+          g.prism(0, 0.632, 0.0, 0.235, 0.25, 0.014, 18, WHITE, V); // поля
         } else {
-          g.prism(0, 0.682, -0.005, 0.195, 0.21, 0.085, 12, WHITE, V);
-          g.prism(0, 0.735, -0.005, 0.15, 0.165, 0.035, 12, WHITE, V);
-          if (L.helmet === '6b47') g.prism(0, 0.636, -0.01, 0.205, 0.22, 0.03, 12, WHITE, V); // довші боки «Ратника»
+          g.ellipsoid(0, 0.645, -0.005, 0.103, 0.105, 0.112, WHITE, 18, 9, 0.5, 1); // купол
+          if (L.helmet === '6b47') g.ellipsoid(0, 0.65, -0.008, 0.107, 0.13, 0.117, WHITE, 18, 9, 0.38, 0.52); // довші боки «Ратника»
         }
         camo(g, false);
         if (L.helmet !== 'ssh68') {
@@ -249,22 +250,21 @@ export function buildUnitModel(scene: Scene, mat: StandardMaterial, u: Unit, loo
           g.prism(0.118, 0.675, 0.084, 0.028, 0.028, 0.004, 8, [1, 0.95, 0.7]);
         }
       } else if (u.classId === 'driver') {
-        g.prism(0, 0.675, -0.01, 0.2, 0.215, 0.1, 10, [0.18, 0.17, 0.15], V); // шоломофон
+        g.ellipsoid(0, 0.64, -0.008, 0.1, 0.11, 0.108, [0.18, 0.17, 0.15], 16, 9, 0.42, 1); // шоломофон
       } else if (L.headgear === 'cap') {
         camo(g, L.jacket);
-        g.prism(0, 0.685, 0.0, 0.165, 0.18, 0.065, 10, WHITE, V);
+        g.ellipsoid(0, 0.655, 0.0, 0.085, 0.07, 0.092, WHITE, 16, 8, 0.5, 1);
         camo(g, false);
         g.box(0, 0.665, 0.11, 0.13, 0.012, 0.07, shade(gear, 0.6)); // козирок
       } else if (L.headgear === 'beanie') {
-        g.prism(0, 0.685, -0.005, 0.165, 0.18, 0.08, 10, shade(gear, 0.7), V);
-        g.prism(0, 0.73, -0.005, 0.12, 0.13, 0.03, 10, shade(gear, 0.7), V);
+        g.ellipsoid(0, 0.645, -0.005, 0.085, 0.1, 0.092, shade(gear, 0.7), 16, 9, 0.48, 1); // в'язана шапка
       } else if (L.headgear === 'ushanka') {
         const fur: RGB = [0.32, 0.26, 0.2];
-        g.prism(0, 0.69, -0.005, 0.19, 0.2, 0.09, 10, [0.25, 0.27, 0.2], V);
-        g.prism(0, 0.66, -0.005, 0.2, 0.215, 0.04, 10, fur, V);
-        for (const x of [-0.095, 0.095]) g.box(x, 0.61, 0.0, 0.03, 0.09, 0.1, fur); // вуха шапки
+        g.ellipsoid(0, 0.648, -0.005, 0.098, 0.11, 0.104, [0.25, 0.27, 0.2], 16, 9, 0.5, 1);
+        g.prism(0, 0.655, -0.005, 0.205, 0.22, 0.04, 16, fur, V); // хутряний відворот
+        for (const x of [-0.09, 0.09]) g.ellipsoid(x, 0.6, 0.0, 0.025, 0.055, 0.055, fur, 10, 6); // вуха шапки
       } else {
-        g.prism(0, 0.69, -0.01, 0.155, 0.17, 0.04, 10, hair, V); // зачіска
+        g.ellipsoid(0, 0.625, -0.006, 0.08, 0.094, 0.087, hair, 16, 9, 0.55, 1); // зачіска
       }
     }),
   );
@@ -288,7 +288,8 @@ export function buildUnitModel(scene: Scene, mat: StandardMaterial, u: Unit, loo
         }
         if (u.inventory.extraArmor?.some((a) => a.defId === 'shoulder_guards')) g.prism(0, -0.03, 0, 0.13, 0.135, 0.11, 8, gear, V);
         if (!L.civilian) g.prism(0, -0.19, -0.005, 0.105, 0.11, 0.045, 8, shade(gear, 0.85), V); // налокітник
-        g.prism(0, -0.375, 0.005, 0.075, 0.08, 0.06, 8, gloves, V); // долоня
+        g.ellipsoid(0, -0.19, 0.0, 0.054, 0.05, 0.056, shade(gear, 0.85), 10, 6); // лікоть
+        g.ellipsoid(0, -0.38, 0.008, 0.04, 0.048, 0.044, gloves, 12, 7); // кисть
         g.box(0, -0.405, 0.035, 0.065, 0.04, 0.03, shade(gloves, 1.3)); // пальці
       }),
     );

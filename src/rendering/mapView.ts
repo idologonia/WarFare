@@ -39,9 +39,9 @@ function buildObject(g: GeoBuilder, o: MapObjectDefinition, x: number, y: number
   switch (o.id) {
     case 'bush':
       // Кущ: кілька округлих «куль» листя.
-      g.prism(cx - 0.12, b + 0.2, cz + 0.05, 0.58, 0.52, 0.38, 9, shade(col, 0.95 + n * 0.2), Math.PI / 2);
-      g.prism(cx + 0.15, b + 0.3, cz - 0.1, 0.48, 0.44, 0.42, 9, shade(col, 1.1), Math.PI / 2);
-      g.prism(cx, b + 0.5, cz, 0.32, 0.3, 0.22, 9, shade(col, 1.2), Math.PI / 2);
+      g.ellipsoid(cx - 0.12, b + 0.2, cz + 0.05, 0.3, 0.22, 0.27, shade(col, 0.95 + n * 0.2), 12, 7);
+      g.ellipsoid(cx + 0.15, b + 0.28, cz - 0.1, 0.25, 0.24, 0.23, shade(col, 1.1), 12, 7);
+      g.ellipsoid(cx + 0.02, b + 0.45, cz, 0.17, 0.15, 0.16, shade(col, 1.2), 10, 6);
       break;
     case 'tree':
     case 'tree_damaged': {
@@ -50,10 +50,12 @@ function buildObject(g: GeoBuilder, o: MapObjectDefinition, x: number, y: number
       g.prism(cx + 0.12, b + 1.0, cz, 0.07, 0.07, 0.35, 6, col, Math.PI / 2 - 0.6, 0.4);
       const leaf: RGB = o.id === 'tree' ? [0.22, 0.42, 0.14] : [0.3, 0.36, 0.15];
       const s = o.id === 'tree' ? 1 : 0.7;
-      g.prism(cx, b + 1.32, cz, 1.0 * s, 0.95 * s, 0.55, 10, shade(leaf, 0.9 + n * 0.2), Math.PI / 2);
-      g.prism(cx + 0.08, b + 1.72, cz - 0.04, 0.78 * s, 0.74 * s, 0.42, 10, shade(leaf, 1.05), Math.PI / 2);
-      g.prism(cx - 0.04, b + 2.05, cz + 0.02, 0.48 * s, 0.46 * s, 0.32, 10, shade(leaf, 1.2), Math.PI / 2);
-      g.prism(cx + 0.3 * s, b + 1.45, cz + 0.2 * s, 0.4 * s, 0.38 * s, 0.3, 8, shade(leaf, 1.0), Math.PI / 2);
+      // Крона: кілька «хмарок» листя різного розміру й відтінку.
+      g.ellipsoid(cx, b + 1.38, cz, 0.52 * s, 0.38, 0.5 * s, shade(leaf, 0.88 + n * 0.2), 14, 8);
+      g.ellipsoid(cx + 0.12 * s, b + 1.78, cz - 0.06, 0.4 * s, 0.32, 0.38 * s, shade(leaf, 1.05), 14, 8);
+      g.ellipsoid(cx - 0.05, b + 2.08, cz + 0.03, 0.26 * s, 0.24, 0.25 * s, shade(leaf, 1.2), 12, 7);
+      g.ellipsoid(cx + 0.32 * s, b + 1.45, cz + 0.22 * s, 0.24 * s, 0.22, 0.23 * s, shade(leaf, 0.98), 12, 7);
+      g.ellipsoid(cx - 0.3 * s, b + 1.55, cz - 0.15 * s, 0.22 * s, 0.2, 0.22 * s, shade(leaf, 1.08), 12, 7);
       break;
     }
     case 'stump':
@@ -238,8 +240,8 @@ export class MapView {
         // дерево
         const h = 1.2 + k * 1.4;
         bg.prism(a, h * 0.3 - 0.04, -b, 0.22, 0.22, h * 0.6, 7, [0.25, 0.18, 0.12], Math.PI / 2);
-        bg.prism(a, h * 0.75, -b, 1.15, 1.1, h * 0.55, 10, shade([0.18, 0.3, 0.14], 0.85 + k * 0.3), Math.PI / 2);
-        bg.prism(a, h * 1.05, -b, 0.72, 0.7, 0.35, 10, shade([0.2, 0.33, 0.15], 0.9 + k * 0.3), Math.PI / 2);
+        bg.ellipsoid(a, h * 0.78, -b, 0.6, h * 0.3, 0.58, shade([0.18, 0.3, 0.14], 0.85 + k * 0.3), 12, 7);
+        bg.ellipsoid(a + 0.1, h * 1.05, -b, 0.38, 0.24, 0.37, shade([0.2, 0.33, 0.15], 0.9 + k * 0.3), 10, 6);
       }
     }
     this.base = bg.build('base', this.scene, this.solid);

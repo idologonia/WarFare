@@ -109,6 +109,59 @@ export class GeoBuilder {
    * Призма вздовж локальної осі Z: переріз — многокутник (sides) в еліпсі w×h, довжина len.
    * rotX — нахил (тангаж), rotY — поворот. Пласкі грані для «рубленого», але не квадратного вигляду.
    */
+  /**
+   * Еліпсоїд зі згладженими нормалями (голови, шоломи, суглоби, крони дерев).
+   * vMin..vMax — частина від низу (0) до верху (1): 0.5..1 — верхня півсфера (купол шолома).
+   */
+  ellipsoid(cx: number, cy: number, cz: number, rx: number, ry: number, rz: number, color: RGB, seg = 14, ring = 9, vMin = 0, vMax = 1, rotY = 0, alpha = 1): this {
+    const cyr = Math.cos(rotY), syr = Math.sin(rotY);
+    const camo = this.camo;
+    const base = this.positions.length / 3;
+    const rows = ring;
+    for (let j = 0; j <= rows; j++) {
+      const v = vMin + ((vMax - vMin) * j) / rows;
+      const th = Math.PI * (1 - v); // 0 — верх, π — низ
+      const sy = Math.cos(th), sr = Math.sin(th);
+      for (let i = 0; i <= seg; i++) {
+        const ph = (i / seg) * Math.PI * 2;
+        const lx = Math.cos(ph) * sr * rx, ly = sy * ry, lz = Math.sin(ph) * sr * rz;
+        const x = lx * cyr + lz * syr, z = -lx * syr + lz * cyr;
+        this.positions.push(cx + x, cy + ly, cz + z);
+        let nx = (lx / (rx * rx)), ny = ly / (ry * ry), nz = lz / (rz * rz);
+        const l = Math.hypot(nx, ny, nz) || 1;
+        nx /= l; ny /= l; nz /= l;
+        const wnx = nx * cyr + nz * syr, wnz = -nx * syr + nz * cyr;
+        this.normals.push(wnx, ny, wnz);
+        const k = 0.86 + ny * 0.14;
+        this.colors.push(color[0] * k, color[1] * k, color[2] * k, alpha);
+        if (camo !== null) {
+          const [uu, vv] = this.camoUV(0.05 + (i / seg) * 0.9 * Math.min(1, camo * (rx + rz) * 2), 0.05 + v * 0.9 * Math.min(1, camo * ry * 3));
+          this.uvs.push(uu, vv);
+        } else if (this.worldUV !== null) {
+          const S = this.worldUV;
+          this.uvs.push((cx + x) * S + (cz + z) * S * 0.5, (cy + ly) * S);
+        } else this.uvs.push(0.02, 0.02);
+      }
+    }
+    for (let j = 0; j < rows; j++)
+      for (let i = 0; i < seg; i++) {
+        const a = base + j * (seg + 1) + i;
+        const b = a + seg + 1;
+        this.indices.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    // Плаский низ для півсфер (щоб не було дірки).
+    if (vMin > 0.01) {
+      const c0 = this.positions.length / 3;
+      const th = Math.PI * (1 - vMin);
+      this.positions.push(cx, cy + Math.cos(th) * ry, cz);
+      this.normals.push(0, -1, 0);
+      this.colors.push(color[0] * 0.6, color[1] * 0.6, color[2] * 0.6, alpha);
+      this.uvs.push(0.02, 0.02);
+      for (let i = 0; i < seg; i++) this.indices.push(c0, base + i + 1, base + i);
+    }
+    return this;
+  }
+
   /** Коробка зі скошеними ребрами (фаска c): менш «кубічний» вигляд корпусів, плит, підсумків. */
   chamferBox(cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, color: RGB, c = 0.03, rotY = 0, rotX = 0): this {
     const hx = sx / 2, hy = sy / 2;

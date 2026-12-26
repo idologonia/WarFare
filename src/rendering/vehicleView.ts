@@ -46,7 +46,8 @@ export function buildVehicleModel(scene: Scene, mat: StandardMaterial, v: Vehicl
       g.chamferBox(0, 0.24, 0.9, 1.1, 0.2, 0.12, HULL, 0.05, 0, 0.5); // нижній лобовий лист
       g.chamferBox(0, h * 1.02, 0.42, 1.18, 0.12, 0.34, HULL, 0.06); // кабіна водія й командира
       for (const x of [-0.72, 0.72]) g.box(x, h * 0.72, -0.18, 0.3, 0.03, 1.5, shade(HULL, 0.9)); // крила над гусеницями
-      g.prism(0.32, h * 1.18, 0.38, 0.36, 0.36, 0.16, 8, HULL, Math.PI / 2); // башточка
+      g.prism(0.32, h * 1.12, 0.38, 0.36, 0.36, 0.08, 16, HULL, Math.PI / 2); // башточка
+      g.ellipsoid(0.32, h * 1.16, 0.38, 0.17, 0.09, 0.17, HULL, 16, 8, 0.5, 1); // купол башточки
       camo(false);
       g.box(0.32, h * 1.2, 0.68, 0.045, 0.045, 0.42, DARK); // ПКТ
       g.box(0.32, h * 1.2, 0.48, 0.1, 0.09, 0.08, shade(DARK, 1.6)); // маска
