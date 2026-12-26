@@ -240,6 +240,7 @@ function applyFacingFromEvents(s: MissionState, ev: SimEvent[]): void {
   for (const e of ev) {
     const u = 'unitId' in e ? s.units.find((x) => x.id === e.unitId) : undefined;
     if (!u?.pos) continue;
+    if ((e.t === 'moved' && e.mode !== 'careful') || e.t === 'fired' || e.t === 'grenade' || e.t === 'rocket') u.exposed = true;
     if (e.t === 'moved' && e.path.length > 1) {
       const a = e.path[e.path.length - 2];
       const b = e.path[e.path.length - 1];
@@ -879,6 +880,7 @@ export class Mission {
     const s = this.state;
     const R = content().rules;
     s.turn.side = side;
+    for (const u of sideUnits(s, side)) u.exposed = false;
     if (side === 'blue') {
       decaySmoke(ctx);
       tickFire(ctx);

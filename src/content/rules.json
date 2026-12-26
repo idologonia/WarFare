@@ -101,7 +101,8 @@
     "max": 95,
     "rainPenalty": 5,
     "flashlightHitPenalty": 6,
-    "flashlightRange": 8
+    "flashlightRange": 8,
+    "ambushBonus": 15
   },
   "damage": {
     "variance": 0.25,
@@ -136,7 +137,8 @@
     "perBullet": 12,
     "hitBonus": 15,
     "decayPerTurn": 30,
-    "max": 100
+    "max": 100,
+    "ambush": 25
   },
   "morale": {
     "allyKilled": -15,
@@ -149,7 +151,8 @@
     "panicRecovery": 20,
     "recoverPerTurn": 4,
     "panicThreshold": 20,
-    "panicChancePerPoint": 3
+    "panicChancePerPoint": 3,
+    "ambush": 6
   },
   "stamina": {
     "recoverPerTurn": 12,
@@ -247,5 +250,22 @@
     "ap": 2,
     "moraleThreshold": 20,
     "healthFraction": 0.5
+  },
+  "stealth": {
+    "terrain": {
+      "grass": 2,
+      "mud": 1
+    },
+    "stance": {
+      "standing": 0.5,
+      "crouched": 1.5,
+      "prone": 2.5
+    },
+    "still": 2,
+    "exposedMul": 0.4,
+    "scout": 2,
+    "nightMul": 1.3,
+    "max": 11,
+    "minSpot": 1.5
   }
 }

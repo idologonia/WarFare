@@ -22,6 +22,7 @@ import { SandboxPanel } from './sandboxPanel';
 import { adjacentToVehicle, canMove, COMPONENT_NAMES, crew, crewProxy, exitCells, footprint, footprintAt, freeSeats, vehicleById, vehicleReachable, vehicles } from '@/game/vehicles';
 import { losIgnore } from '@/game/visibility/los';
 import { cacheAsOwner, cacheById, cacheReachable, caches, isCacheId } from '@/game/logistics';
+import { stealthOf } from '@/game/visibility/visibility';
 import { DIR8_NAMES, dirTo, facingOf } from '@/game/units/facing';
 import { droneDefOfItem, PAYLOAD_NAMES } from '@/game/drones/payload';
 import { canCapture } from '@/game/simulation/mission';
@@ -981,6 +982,13 @@ export class Battle {
       chips.push(h('span', { class: `chip ${bad ? 'bad' : 'warn'}` }, `${PART_NAMES[i.part]}: ${INJURY_NAMES[i.type]}${i.bleeding !== 'none' ? ' 🩸' : ''}`));
     }
     if (u.suppression >= 25) chips.push(h('span', { class: 'chip warn' }, `Придушення ${u.suppression}`));
+    if (u.side === this.viewer && u.pos && this.s.turn.phase === 'battle' && !this.s.revealAll) {
+      const foe = u.side === 'blue' ? 'red' : 'blue';
+      if (this.s.contacts[foe][u.id]?.visible) chips.push(h('span', { class: 'chip bad', title: 'Противник бачить цього бійця' }, 'Виявлений'));
+      else chips.push(h('span', { class: 'chip', title: 'Противник зараз не бачить цього бійця' }, 'Не виявлений'));
+    }
+    const hide = u.status === 'active' ? stealthOf(this.s, u) : 0;
+    if (hide >= 0.5) chips.push(h('span', { class: 'chip', title: 'На стільки клітинок ближче має підійти ворог, щоб помітити бійця. Сильніше: лежачи, у траві й кущах, без стрільби, з акуратним рухом' }, `Маскування ${Math.round(hide)}`));
     if (u.panicked) chips.push(h('span', { class: 'chip bad' }, 'Паніка'));
     if (u.carrying) chips.push(h('span', { class: 'chip' }, 'Несе пораненого'));
     const nvg = helmetMount(u, 'nvg');

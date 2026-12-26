@@ -6,7 +6,7 @@ import { primaryDef } from '@/game/inventory/inventory';
 import { applyHit } from '@/game/injuries/injuries';
 import { activeUnitAt, float, onField, type Ctx } from '@/game/simulation/state';
 import { cellCenter, trace, type Point } from '@/game/visibility/los';
-import { eyePoint, targetPoints } from '@/game/visibility/visibility';
+import { eyePoint, isAmbush, targetPoints } from '@/game/visibility/visibility';
 import type { EdgeObject, EdgeSide, FireMode, GrenadeDefinition, Material, SideId, Unit } from '@/game/types';
 import { coverAgainst, estimateHit, type HitFactor } from './hit';
 import { damageVehicle, vehicleById, vehicleDistance, vehicles } from '@/game/vehicles';
@@ -181,6 +181,9 @@ export function revealShooter(ctx: Ctx, shooter: Unit): void {
 
 export function resolveFire(ctx: Ctx, shooter: Unit, target: FireTarget, mode: FireMode, extra?: HitFactor): void {
   const s = ctx.s;
+  // Засідку визначаємо до того, як звук пострілу видасть стрільця.
+  const prey = target.unitId ? s.units.find((u) => u.id === target.unitId) : undefined;
+  const ambush = !!prey && isAmbush(s, shooter, prey);
   revealShooter(ctx, shooter);
   const R = content().rules;
   const wi = shooter.inventory.primary!;
@@ -195,7 +198,7 @@ export function resolveFire(ctx: Ctx, shooter: Unit, target: FireTarget, mode: F
 
   const count = Math.min(mag.rounds, mode === 'burst' ? w.burst : 1);
   const known = tUnit ? s.contacts[shooter.side][tUnit.id] : undefined;
-  const est = tUnit ? estimateHit(s, shooter, tUnit, mode, { from: origin, stance, identified: known?.identified ?? true, extra }) : null;
+  const est = tUnit ? estimateHit(s, shooter, tUnit, mode, { from: origin, stance, identified: known?.identified ?? true, extra, ambush }) : null;
   const shots: { to: Point; hitUnit: string | null }[] = [];
   // Подія пострілу — у черзі ДО влучань (масив shots заповнюється нижче): спершу анімація пострілу, потім ураження.
   ctx.ev.push({ t: 'fired', unitId: shooter.id, from, shots, targetUnit: tUnit?.id ?? null });
@@ -254,6 +257,11 @@ export function resolveFire(ctx: Ctx, shooter: Unit, target: FireTarget, mode: F
       if (tUnit && !res.hitUnit && i === 0) float(ctx, tUnit.id, 'Промах', 'info');
     }
     suppressAround(ctx, shots[shots.length - 1].to, shooter, R.suppression.perBullet * w.suppression);
+  }
+  if (ambush && tUnit && tUnit.status === 'active') {
+    tUnit.suppression = Math.min(R.suppression.max, tUnit.suppression + R.suppression.ambush);
+    tUnit.morale = Math.max(0, tUnit.morale - R.morale.ambush);
+    float(ctx, tUnit.id, 'Засідка!', 'bad');
   }
   if (shooter.weaponState === 'carry') shooter.weaponState = 'low';
 }

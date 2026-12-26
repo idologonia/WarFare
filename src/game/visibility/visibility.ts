@@ -22,6 +22,33 @@ export function targetPoints(s: MissionState, cell: Cell, stance: Stance): Point
   return [cellCenter(cell, g + b), cellCenter(cell, g + b + 0.15)];
 }
 
+/**
+ * Маскування бійця на місцевості (у клітинках, на які скорочується дальність виявлення):
+ * трава/багнюка × поза, бонус за нерухомість, розвідник, ніч. Ліхтар і рух його знищують.
+ */
+export function stealthOf(s: MissionState, t: Unit): number {
+  const S = content().rules.stealth;
+  if (!t.pos || t.status !== 'active' || t.inVehicle || t.lightOn) return 0;
+  const cell = s.map.cells[t.pos.z][t.pos.y][t.pos.x];
+  const base = (S.terrain as Record<string, number>)[cell.terrain] ?? 0;
+  const o = objAt(s.map, t.pos);
+  const bush = o && o.cover === 0 && o.concealment ? o.concealment * (t.stance === 'prone' ? 2 : t.stance === 'crouched' ? 1.5 : 1) : 0;
+  let v = base * S.stance[t.stance];
+  if (v + bush <= 0) return 0;
+  if (t.exposed) v *= S.exposedMul;
+  else if (t.stance !== 'standing') v += S.still;
+  if (t.classId === 'scout') v += S.scout;
+  if (s.scenario.timeOfDay === 'night' && !litByFire(s, t.pos)) v *= S.nightMul;
+  return Math.min(S.max, v + bush);
+}
+
+/** Чи знає сторона цілі про стрільця (бачить зараз або бачила/чула щойно). Якщо ні — це засідка. */
+export function isAmbush(s: MissionState, shooter: Unit, target: Unit): boolean {
+  if (s.revealAll || shooter.side === target.side) return false;
+  const k = s.contacts[target.side][shooter.id];
+  return !k || (!k.visible && k.lastSeenTurn < s.turn.turn - 1);
+}
+
 export interface SightResult {
   seen: boolean;
   identified: boolean;
@@ -56,9 +83,9 @@ export function canSeeFrom(s: MissionState, observer: Unit, from: Cell, fromStan
   if (best === null) return none;
   let conceal = best;
   if (s.map.cells[to.z][to.y][to.x].smoke) conceal += 6;
-  const own = objAt(s.map, to);
-  if (own && own.cover === 0 && own.concealment) conceal += own.concealment * (target.stance === 'prone' ? 2 : target.stance === 'crouched' ? 1.5 : 1);
-  const effRange = range - conceal;
+  conceal += stealthOf(s, target);
+  // Упритул боєць помітний завжди (якщо є лінія видимості).
+  const effRange = Math.max(range - conceal, content().rules.stealth.minSpot);
   if (distance > effRange) return { ...none, concealment: conceal };
   return {
     seen: true,

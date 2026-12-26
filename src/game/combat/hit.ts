@@ -4,7 +4,7 @@ import { edgeBetween, groundHeight, objAt } from '@/game/maps/map';
 import { activeNvg, primaryDef } from '@/game/inventory/inventory';
 import { litByFire } from './burn';
 import { modEffects } from '@/game/equipment/mods';
-import { eyePoint, targetPoints } from '@/game/visibility/visibility';
+import { eyePoint, isAmbush, targetPoints } from '@/game/visibility/visibility';
 import { trace } from '@/game/visibility/los';
 import type { MissionState } from '@/game/simulation/state';
 import type { FireMode, Stance, Unit, WeaponDefinition } from '@/game/types';
@@ -85,7 +85,7 @@ export function estimateHit(
   shooter: Unit,
   target: Unit,
   mode: FireMode,
-  opts: { from?: Cell; stance?: Stance; identified?: boolean; extra?: HitFactor } = {},
+  opts: { from?: Cell; stance?: Stance; identified?: boolean; extra?: HitFactor; ambush?: boolean } = {},
 ): HitEstimate {
   const R = content().rules.hit;
   const from = opts.from ?? shooter.pos!;
@@ -115,6 +115,7 @@ export function estimateHit(
   add('Позиція стрільця', mode === 'blind' ? 0 : R.shooterStance[stance]);
   const hDiff = groundHeight(s.map, from) - groundHeight(s.map, to);
   if (hDiff >= 0.3) add('Висота', R.heightBonus);
+  if (opts.ambush ?? isAmbush(s, shooter, target)) add('Засідка (вас не бачать)', R.ambushBonus);
   if (shooter.suppression) add('Придушення', -shooter.suppression * R.suppressionFactor);
   if (shooter.morale < R.lowMoraleThreshold) add('Низька мораль', -R.lowMoralePenalty);
   if (shooter.weaponState === 'carry') add('Зброя не готова', -R.carryStatePenalty);
