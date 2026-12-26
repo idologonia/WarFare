@@ -9,6 +9,7 @@ export { PointLight } from '@babylonjs/core/Lights/pointLight';
 export { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline';
 export { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration';
 export { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
+export { Quaternion } from '@babylonjs/core/Maths/math.vector';
 export { Mesh } from '@babylonjs/core/Meshes/mesh';
 export { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 export { TransformNode } from '@babylonjs/core/Meshes/transformNode';

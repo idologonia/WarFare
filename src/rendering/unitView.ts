@@ -1,6 +1,7 @@
 import { itemDef } from '@/content';
 import type { Stance, Unit, WeaponDefinition, WeaponState } from '@/game/types';
-import { Mesh, TransformNode, type Scene, type StandardMaterial } from './babylon';
+import { Mesh, Quaternion, TransformNode, Vector3, type Scene, type StandardMaterial } from './babylon';
+import { ARM, LEG, handTargets, poseFor, solveLimb, type Pose, type V3 } from './pose';
 import { GeoBuilder, hex, shade, type RGB } from './geo';
 import { buildWeaponGeo } from './weaponGeo';
 import type { UnitLook } from './uniform';
@@ -29,18 +30,30 @@ function part(scene: Scene, mat: StandardMaterial, parent: TransformNode, name: 
   return m;
 }
 
+/** Кінцівка з двох частин: точка кріплення й суглоб (коліно/лікоть). */
+interface Limb {
+  pivot: TransformNode;
+  joint: TransformNode;
+}
+
 export interface UnitModel {
   root: TransformNode;
   body: TransformNode;
-  legL: Mesh;
-  legR: Mesh;
-  armL: Mesh;
-  armR: Mesh;
+  hips: TransformNode;
+  legL: Limb;
+  legR: Limb;
+  armL: Limb;
+  armR: Limb;
   torso: TransformNode;
+  head: TransformNode;
   weapon: TransformNode;
+  /** Магазин на зброї (окрема сітка — для перезаряджання). */
+  mag: Mesh;
   meshes: Mesh[];
   pool: Mesh;
   hit: Mesh;
+  /** Поточна поза (для плавних переходів). */
+  pose: Pose;
 }
 
 const WHITE: RGB = [1, 1, 1];
@@ -87,28 +100,44 @@ export function buildUnitModel(scene: Scene, mat: StandardMaterial, u: Unit, loo
   hips.position.y = 0.5;
 
   // ---- Ноги: стегно, коліно, гомілка, черевик ----
-  const leg = (x: number) => {
+  /** Вузол суглоба; геометрія нижньої частини лишається в координатах кінцівки, тож сітку зсуваємо назад. */
+  const jointAt = (parent: TransformNode, y: number, name: string) => {
+    const j = new TransformNode(name, scene);
+    j.parent = parent;
+    j.position.y = y;
+    return j;
+  };
+  const leg = (x: number): Limb => {
     const n = new TransformNode('legPivot', scene);
     n.parent = hips;
     n.position.x = x;
-    return reg(
-      part(scene, mat, n, 'leg', (g) => {
+    const knee = jointAt(n, -LEG.upper, 'knee');
+    reg(
+      part(scene, mat, n, 'thigh', (g) => {
         camo(g, L.pants);
         g.prism(0, -0.125, 0.004, 0.155, 0.165, 0.25, 12, WHITE, V); // стегно
         g.ellipsoid(0, -0.25, 0.004, 0.068, 0.06, 0.072, WHITE, 12, 7); // коліно
-        g.prism(0, -0.355, 0, 0.125, 0.135, 0.21, 12, WHITE, V); // гомілка
         camo(g, false);
-        g.ellipsoid(0, -0.255, 0.064, 0.05, 0.045, 0.028, black, 10, 6); // наколінник
         if (u.inventory.extraArmor?.some((a) => a.defId === 'leg_guards')) g.box(0, -0.13, 0.085, 0.14, 0.16, 0.035, gear);
-        g.prism(0, -0.445, 0.0, 0.13, 0.1, 0.17, 10, boots); // черевик
-        g.ellipsoid(0, -0.452, 0.085, 0.064, 0.048, 0.07, boots, 12, 7); // носок
-        g.box(0, -0.492, 0.03, 0.135, 0.018, 0.235, shade(boots, 0.55)); // підошва
         if (x < 0 && !L.civilian) g.box(-0.08, -0.11, 0.015, 0.03, 0.1, 0.09, gearDark); // кишеня
       }),
     );
+    const shin = reg(
+      part(scene, mat, knee, 'shin', (g) => {
+        camo(g, L.pants);
+        g.prism(0, -0.355, 0, 0.125, 0.135, 0.21, 12, WHITE, V); // гомілка
+        camo(g, false);
+        g.ellipsoid(0, -0.255, 0.064, 0.05, 0.045, 0.028, black, 10, 6); // наколінник
+        g.prism(0, -0.445, 0.0, 0.13, 0.1, 0.17, 10, boots); // черевик
+        g.ellipsoid(0, -0.452, 0.085, 0.064, 0.048, 0.07, boots, 12, 7); // носок
+        g.box(0, -0.492, 0.03, 0.135, 0.018, 0.235, shade(boots, 0.55)); // підошва
+      }),
+    );
+    shin.position.y = LEG.upper;
+    return { pivot: n, joint: knee };
   };
-  const legL = leg(-0.085);
-  const legR = leg(0.085);
+  const legL = leg(-LEG.x);
+  const legR = leg(LEG.x);
 
   // ---- Тулуб, голова, шолом ----
   const torso = new TransformNode('torso', scene);
@@ -204,7 +233,13 @@ export function buildUnitModel(scene: Scene, mat: StandardMaterial, u: Unit, loo
           for (let i = 0; i < 5; i++) g.prism(-0.15 + i * 0.075, 0.44, -0.02 + (i % 2) * 0.03, 0.05, 0.05, 0.07, 6, shade(gear, 0.8 + (i % 3) * 0.1), V);
           break;
       }
-      // ---- Шия й голова ----
+    }),
+  );
+
+  // ---- Шия й голова (окремий вузол — щоб дивитися вперед незалежно від корпусу) ----
+  const head = jointAt(torso, 0.47, 'head');
+  const headMesh = reg(
+    part(scene, mat, head, 'head', (g) => {
       g.prism(0, 0.495, 0.005, 0.085, 0.09, 0.07, 12, skin, V); // шия
       g.ellipsoid(0, 0.612, 0.008, 0.074, 0.09, 0.084, skin, 16, 10); // голова
       g.ellipsoid(0, 0.55, 0.03, 0.055, 0.032, 0.055, skin, 12, 6); // щелепа
@@ -269,16 +304,18 @@ export function buildUnitModel(scene: Scene, mat: StandardMaterial, u: Unit, loo
     }),
   );
 
+  headMesh.position.y = -0.47;
+
   // ---- Руки: плече, лікоть, передпліччя, кисть ----
-  const arm = (x: number) => {
+  const arm = (x: number): Limb => {
     const n = new TransformNode('armPivot', scene);
     n.parent = torso;
-    n.position.set(x, 0.41, 0);
-    return reg(
-      part(scene, mat, n, 'arm', (g) => {
+    n.position.set(x, ARM.y, 0);
+    const elbow = jointAt(n, -ARM.upper, 'elbow');
+    reg(
+      part(scene, mat, n, 'upperArm', (g) => {
         camo(g, L.jacket);
         g.prism(0, -0.1, 0, 0.1, 0.105, 0.2, 12, WHITE, V);
-        g.prism(0, -0.28, 0.005, 0.09, 0.095, 0.17, 12, WHITE, V);
         camo(g, false);
         g.prism(0, -0.05, 0, 0.108, 0.113, 0.05, 8, side, V); // пов'язка сторони
         if (u.classId === 'medic') {
@@ -289,22 +326,35 @@ export function buildUnitModel(scene: Scene, mat: StandardMaterial, u: Unit, loo
         if (u.inventory.extraArmor?.some((a) => a.defId === 'shoulder_guards')) g.prism(0, -0.03, 0, 0.13, 0.135, 0.11, 8, gear, V);
         if (!L.civilian) g.prism(0, -0.19, -0.005, 0.105, 0.11, 0.045, 8, shade(gear, 0.85), V); // налокітник
         g.ellipsoid(0, -0.19, 0.0, 0.054, 0.05, 0.056, shade(gear, 0.85), 10, 6); // лікоть
+      }),
+    );
+    const fore = reg(
+      part(scene, mat, elbow, 'forearm', (g) => {
+        camo(g, L.jacket);
+        g.prism(0, -0.28, 0.005, 0.09, 0.095, 0.17, 12, WHITE, V);
+        camo(g, false);
         g.ellipsoid(0, -0.38, 0.008, 0.04, 0.048, 0.044, gloves, 12, 7); // кисть
         g.box(0, -0.405, 0.035, 0.065, 0.04, 0.03, shade(gloves, 1.3)); // пальці
       }),
     );
+    fore.position.y = ARM.upper;
+    return { pivot: n, joint: elbow };
   };
-  const armL = arm(-0.212);
-  const armR = arm(0.212);
+  const armL = arm(-ARM.x);
+  const armR = arm(ARM.x);
 
   // ---- Зброя ----
   const weapon = new TransformNode('weapon', scene);
   weapon.parent = torso;
+  const magG = new GeoBuilder();
+  magG.smooth = true;
   reg(
     part(scene, mat, weapon, 'weapon', (g) => {
-      if (u.inventory.primary) buildWeaponGeo(g, u.inventory.primary.defId, u.inventory.primary.mods, u.inventory.primary.magazine?.defId ?? null);
+      if (u.inventory.primary) buildWeaponGeo(g, u.inventory.primary.defId, u.inventory.primary.mods, u.inventory.primary.magazine?.defId ?? null, magG);
     }),
   );
+  const mag = reg(magG.build('mag', scene, mat));
+  mag.parent = weapon;
 
   const pool = new GeoBuilder().box(0, 0.015, 0, 0.7, 0.01, 0.55, [0.42, 0.04, 0.04]).build('pool', scene, mat);
   pool.parent = root;
@@ -320,75 +370,64 @@ export function buildUnitModel(scene: Scene, mat: StandardMaterial, u: Unit, loo
   // Контурні лінії вимкнено: дорогі на рендері, округлі форми й світло дають достатній силует.
 
 
-  return { root, body, legL, legR, armL, armR, torso, weapon, meshes, pool, hit };
+  const model: UnitModel = { root, body, hips, legL, legR, armL, armR, torso, head, weapon, mag, meshes, pool, hit, pose: poseFor('standing', 'low') };
+  setPose(model, model.pose);
+  return model;
 }
 
-/** Поза за станом: позиція тіла, стан зброї, поранений/загиблий. */
-export function applyPose(m: UnitModel, stance: Stance, ws: WeaponState, status: Unit['status']): void {
-  const hips = m.legL.parent!.parent as TransformNode;
-  const legL = m.legL.parent as TransformNode;
-  const legR = m.legR.parent as TransformNode;
-  const armL = m.armL.parent as TransformNode;
-  const armR = m.armR.parent as TransformNode;
-  m.body.rotation.set(0, 0, 0);
-  m.body.position.set(0, 0, 0);
-  hips.position.y = 0.5;
-  legL.rotation.set(0, 0, 0);
-  legR.rotation.set(0, 0, 0);
-  m.torso.rotation.set(0, 0, 0);
-  m.pool.setEnabled(false);
-  m.hit.scaling.set(1, 1, 1);
-  m.hit.position.set(0, 0, 0);
+const DOWN = new Vector3(0, -1, 0);
+const tmpInv = new Quaternion();
+const tmpVec = new Vector3();
 
-  if (status === 'down' || status === 'dead') {
-    m.body.rotation.x = -Math.PI / 2;
-    m.body.position.set(0, 0.12, 0.35);
-    armL.rotation.set(0, 0, 0.5);
-    armR.rotation.set(0, 0, -0.5);
-    m.weapon.setEnabled(false);
-    m.pool.setEnabled(status === 'dead');
-    m.hit.scaling.set(1, 0.35, 1.2);
-    return;
+/** Спрямувати кінцівку: верхня частина вздовж u, нижня — вздовж l (обидві в просторі батька). */
+function aimLimb(limb: Limb, u: V3, l: V3): void {
+  const q = (limb.pivot.rotationQuaternion ??= new Quaternion());
+  Quaternion.FromUnitVectorsToRef(DOWN, tmpVec.set(u[0], u[1], u[2]), q);
+  Quaternion.InverseToRef(q, tmpInv);
+  const local = new Vector3(l[0], l[1], l[2]).applyRotationQuaternionInPlace(tmpInv).normalize();
+  Quaternion.FromUnitVectorsToRef(DOWN, local, (limb.joint.rotationQuaternion ??= new Quaternion()));
+}
+
+/** Виставити позу: вузли тіла, а руки й ноги — за цілями кистей і стоп. */
+export function setPose(m: UnitModel, p: Pose): void {
+  m.pose = p;
+  m.body.rotation.x = p.bodyRot;
+  m.body.position.set(...p.body);
+  m.hips.position.y = p.hipsY;
+  m.torso.rotation.set(...p.torso);
+  m.head.rotation.set(p.head[0], p.head[1], 0);
+  m.weapon.position.set(...p.gun);
+  m.weapon.rotation.set(...p.gunRot);
+  for (const [limb, foot, sx] of [[m.legL, p.footL, -1], [m.legR, p.footR, 1]] as const) {
+    const r = solveLimb([sx * LEG.x, p.hipsY, 0], foot, LEG.upper, LEG.fore, [sx * (1.1 - p.knee), 0, p.knee]);
+    aimLimb(limb, r.u, r.l);
   }
-  if (status === 'captured') {
-    // Полонений: на колінах, руки за головою, без зброї.
-    hips.position.y = 0.27;
-    legL.rotation.x = -1.5;
-    legR.rotation.x = -1.5;
-    m.torso.rotation.x = 0.1;
-    armL.rotation.set(-2.6, 0, 0.9);
-    armR.rotation.set(-2.6, 0, -0.9);
-    m.weapon.setEnabled(false);
-    m.hit.scaling.set(1, 0.7, 1);
-    return;
+  const hands = handTargets(p);
+  for (const [limb, hand, sx] of [[m.armL, hands.l, -1], [m.armR, hands.r, 1]] as const) {
+    let from: V3 = [sx * ARM.x, ARM.y, 0];
+    const pole: V3 = [sx * 0.6, -1, -0.25];
+    let r = solveLimb(from, hand, ARM.upper, ARM.fore, pole);
+    // Ключиця: якщо ціль задалеко, плече трохи подається до неї.
+    const ext = Math.max(0, Math.min(ARM.clavicle, r.dist - ARM.upper - ARM.fore));
+    if (ext > 0) {
+      from = [from[0] + r.dir[0] * ext, from[1] + r.dir[1] * ext, from[2] + r.dir[2] * ext];
+      r = solveLimb(from, hand, ARM.upper, ARM.fore, pole);
+    }
+    limb.pivot.position.set(...from);
+    aimLimb(limb, r.u, r.l);
   }
-  m.weapon.setEnabled(true);
-  if (stance === 'crouched') {
-    hips.position.y = 0.3;
-    legL.rotation.x = -1.35;
-    legR.rotation.x = 0.35;
-    m.torso.rotation.x = 0.12;
-    m.hit.scaling.set(1, 0.75, 1);
-  } else if (stance === 'prone') {
-    m.body.rotation.x = Math.PI / 2;
-    m.body.position.set(0, 0.13, -0.3);
-    m.hit.scaling.set(1, 0.35, 1.3);
-  }
-  // Стан зброї: high ready — біля плеча, low ready — стволом донизу, вільне — на ремені.
-  if (ws === 'high') {
-    armL.rotation.set(-1.45, 0, 0.25);
-    armR.rotation.set(-1.25, 0, -0.1);
-    m.weapon.position.set(0.05, 0.38, 0.12);
-    m.weapon.rotation.set(0, 0, 0);
-  } else if (ws === 'low') {
-    armL.rotation.set(-0.9, 0, 0.3);
-    armR.rotation.set(-0.6, 0, -0.1);
-    m.weapon.position.set(0.05, 0.22, 0.18);
-    m.weapon.rotation.set(0.6, 0, 0);
-  } else {
-    armL.rotation.set(0, 0, 0.05);
-    armR.rotation.set(-0.2, 0, -0.05);
-    m.weapon.position.set(0.12, 0.3, -0.16);
-    m.weapon.rotation.set(-1.3, 0, 0.4);
-  }
+}
+
+/** Видимість зброї, калюжа, зона кліку — за станом (без пози). */
+export function applyFlags(m: UnitModel, stance: Stance, status: Unit['status']): void {
+  const lying = status === 'down' || status === 'dead';
+  m.weapon.setEnabled(!lying && status !== 'captured');
+  m.pool.setEnabled(status === 'dead');
+  m.hit.scaling.set(1, lying || stance === 'prone' ? 0.35 : status === 'captured' ? 0.7 : stance === 'crouched' ? 0.75 : 1, lying ? 1.2 : stance === 'prone' ? 1.3 : 1);
+}
+
+/** Поза за станом бійця одразу, без переходу. */
+export function applyPose(m: UnitModel, stance: Stance, ws: WeaponState, status: Unit['status'], carrying = false): void {
+  applyFlags(m, stance, status);
+  setPose(m, poseFor(stance, ws, status, carrying));
 }

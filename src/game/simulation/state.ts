@@ -53,7 +53,8 @@ export type SimEvent =
   | { t: 'damaged'; unitId: string; part: BodyPart; amount: number; injury: InjuryType | null; armorStopped: boolean }
   | { t: 'status'; unitId: string; status: UnitStatus }
   | { t: 'object'; cell: Cell; defId: string | null }
-  | { t: 'grenade'; unitId: string; from: Point; to: Point }
+  /** gl — постріл із підствольника (не кидок рукою). */
+  | { t: 'grenade'; unitId: string; from: Point; to: Point; gl?: boolean }
   | { t: 'rocket'; unitId: string; from: Point; to: Point }
   /** Скид боєприпасу з дрона: вільне падіння. */
   | { t: 'drop'; droneId: string; from: Point; to: Point }
@@ -64,7 +65,7 @@ export type SimEvent =
   | { t: 'drone'; droneId: string; path?: { x: number; y: number }[]; attack?: Cell; lost?: boolean }
   | { t: 'vehicleHit'; vehicleId: string; component: string | null; penetrated: boolean }
   | { t: 'explosion'; at: Point; radius: number }
-  | { t: 'reload'; unitId: string }
+  | { t: 'reload'; unitId: string; launcher?: boolean }
   | { t: 'overwatch'; unitId: string }
   | { t: 'reaction'; unitId: string; targetId: string }
   | { t: 'panic'; unitId: string }

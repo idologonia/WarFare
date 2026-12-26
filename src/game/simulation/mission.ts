@@ -611,7 +611,7 @@ export class Mission {
         const e = spend(R.launcher.rpgReload);
         if (e) return e;
         reloadLauncher(u, cmd.ammo);
-        ctx.ev.push({ t: 'reload', unitId: u.id });
+        ctx.ev.push({ t: 'reload', unitId: u.id, launcher: true });
         float(ctx, u.id, 'Гранатомет заряджено', 'info');
         return null;
       }

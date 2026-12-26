@@ -12,9 +12,10 @@ const LENS: RGB = [0.3, 0.55, 0.75];
 
 /**
  * Геометрія зброї з обвісом (локальні координати моделі бійця, ствол — уздовж +Z, руків'я біля z≈0.05).
+ * magG — куди класти магазин (окремо від зброї для анімації перезаряджання).
  * Використовуються призми: круглі стволи, восьмигранні цівки, вигнуті магазини, нахилені руків'я.
  */
-export function buildWeaponGeo(g: GeoBuilder, weaponId: string, mods: string[], magId: string | null): void {
+export function buildWeaponGeo(g: GeoBuilder, weaponId: string, mods: string[], magId: string | null, magG: GeoBuilder = g): void {
   const wd = itemDef<WeaponDefinition>(weaponId);
   const id = wd.id;
   const has = (m: string) => mods.includes(m);
@@ -54,7 +55,7 @@ export function buildWeaponGeo(g: GeoBuilder, weaponId: string, mods: string[], 
     let zz = z;
     for (let i = 0; i < segs; i++) {
       const a = 0.12 + i * 0.09;
-      g.prism(0, y, zz, 0.05, 0.072, 0.06, 6, col, Math.PI / 2 - a);
+      magG.prism(0, y, zz, 0.05, 0.072, 0.06, 6, col, Math.PI / 2 - a);
       y -= Math.cos(a) * 0.05;
       zz += Math.sin(a) * 0.05;
     }
@@ -91,8 +92,8 @@ export function buildWeaponGeo(g: GeoBuilder, weaponId: string, mods: string[], 
     muzzle(0.84, 0.05);
     g.prism(0, -0.005, 0.44, 0.075, 0.07, 0.16, 8, id === 'pkm' ? WOOD : POLY); // цівка
     // Короб зі стрічкою.
-    g.prism(-0.005, -0.12, 0.15, 0.13, 0.13, 0.17, 6, minimi ? TAN : [0.28, 0.31, 0.22]);
-    g.box(-0.005, -0.05, 0.15, 0.12, 0.012, 0.15, DARK);
+    magG.prism(-0.005, -0.12, 0.15, 0.13, 0.13, 0.17, 6, minimi ? TAN : [0.28, 0.31, 0.22]);
+    magG.box(-0.005, -0.05, 0.15, 0.12, 0.012, 0.15, DARK);
     for (let i = 0; i < 4; i++) g.prism(0.06 - i * 0.012, 0.02, 0.15, 0.012, 0.02, 0.025, 6, [0.72, 0.6, 0.3]); // набої стрічки
     pistolGrip(0.06, POLY);
     g.prism(0, -0.02, -0.12, 0.06, 0.1, 0.22, 6, id === 'pkm' ? WOOD : POLY); // приклад
@@ -111,7 +112,7 @@ export function buildWeaponGeo(g: GeoBuilder, weaponId: string, mods: string[], 
     g.prism(0, 0.09, 0.16, 0.05, 0.05, 0.26, 10, [0.08, 0.08, 0.09]);
     g.prism(0, 0.09, 0.3, 0.065, 0.065, 0.04, 10, [0.08, 0.08, 0.09]);
     g.prism(0, 0.09, 0.322, 0.05, 0.05, 0.004, 10, LENS);
-    g.prism(0, -0.1, 0.2, 0.05, 0.12, 0.07, 6, STEEL);
+    magG.prism(0, -0.1, 0.2, 0.05, 0.12, 0.07, 6, STEEL);
     g.prism(0, -0.02, -0.12, 0.07, 0.12, 0.22, 6, WOOD);
     pistolGrip(0.06, POLY);
     return;
@@ -124,7 +125,7 @@ export function buildWeaponGeo(g: GeoBuilder, weaponId: string, mods: string[], 
     for (let i = 0; i < 4; i++) g.box(0.038, 0, 0.27 + i * 0.06, 0.004, 0.02, 0.035, DARK); // вирізи M-LOK
     g.prism(0, 0.012, 0.6, 0.032, 0.032, 0.2, 8, STEEL);
     muzzle(0.72, 0.04);
-    g.prism(0, -0.115, 0.17, 0.05, 0.13, 0.065, 4, DARK, Math.PI / 2 - 0.12); // прямий магазин
+    magG.prism(0, -0.115, 0.17, 0.05, 0.13, 0.065, 4, DARK, Math.PI / 2 - 0.12); // прямий магазин
     pistolGrip(0.03, POLY);
     g.box(0, -0.035, 0.09, 0.012, 0.04, 0.06, DARK); // спусковий
     g.prism(0, 0.0, -0.08, 0.035, 0.035, 0.18, 8, DARK); // буферна труба

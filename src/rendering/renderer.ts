@@ -3,7 +3,7 @@ import { cellAt, groundHeight } from '@/game/maps/map';
 import type { MissionState, SimEvent } from '@/game/simulation/state';
 import { sideSees } from '@/game/visibility/visibility';
 import type { Point } from '@/game/visibility/los';
-import type { DroneState, SideId, Unit, VehicleState } from '@/game/types';
+import type { DroneState, MoveMode, SideId, Unit, VehicleState } from '@/game/types';
 import {
   ArcRotateCamera,
   Camera,
@@ -29,7 +29,9 @@ import {
 import { Animator, ease, lerp } from './anim';
 import { GeoBuilder, hash2, hex, type RGB } from './geo';
 import { LH, MapView, cellWorld, makeMaterial, world } from './mapView';
-import { applyPose, buildUnitModel, SIDE_COLOR, type UnitModel } from './unitView';
+import { applyPose, buildUnitModel, setPose, SIDE_COLOR, type UnitModel } from './unitView';
+import { aimPose, cyclesPerCell, lerpPose, movePose, poseFor, rotate, type Pose, type V3 } from './pose';
+import { buildWeaponGeo } from './weaponGeo';
 import { buildVehicleModel, facingAngle, type VehicleModel } from './vehicleView';
 import { buildDroneModel, type DroneModel } from './droneView';
 import { engineSfx, sfx, vehicleDestroyedSfx, vehicleGunSfx, type Sfx } from './sound';
@@ -215,6 +217,7 @@ export class Renderer {
       this.shadowGen.usePercentageCloserFiltering = true;
       this.shadowGen.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
       this.shadowGen.bias = 0.002;
+      this.shadowGen.normalBias = 0.03; // без смуг на округлих поверхнях
       this.shadowGen.darkness = 0.35;
       this.shadowGen.getShadowMap()!.refreshRate = 0; // RENDER_ONCE; оновлюємо вручну
       this.shadowsDirty = true;
@@ -393,7 +396,7 @@ export class Renderer {
       if (!u.pos) continue;
       m.root.position = cellWorld(u.pos, groundHeight(s.map, u.pos));
       m.root.rotation.y = facingRotation(facingOf(u));
-      applyPose(m, u.stance, u.weaponState, u.status);
+      applyPose(m, u.stance, u.weaponState, u.status, !!u.carrying);
       this.updateBeam(u, m);
       const identified = u.side === this.viewSide || s.revealAll || s.contacts[this.viewSide][u.id]?.identified;
       for (const mesh of m.meshes) mesh.material = identified ? this.sideMat(u.side) : this.silhouetteMat;
@@ -936,15 +939,14 @@ export class Renderer {
           await this.animateFire(e);
           break;
         case 'grenade':
-          sfx('throw', this.sdist(pointWorld(e.from)));
-          await this.animateGrenade(e.from, e.to);
+          if (e.gl) await this.withAim(e.unitId, e.to, () => (sfx('throw', this.sdist(pointWorld(e.from))), this.animateGrenade(pointWorld(e.from), pointWorld(e.to))));
+          else await this.animateThrow(e.unitId, e.from, e.to);
           break;
         case 'drop':
           await this.animateDrop(e.droneId, e.to);
           break;
         case 'rocket':
-          sfx('rocket', this.sdist(pointWorld(e.from)));
-          await this.animateRocket(e.from, e.to);
+          await this.animateLauncher(e.unitId, e.from, e.to);
           break;
         case 'smoke':
           this.refreshSmoke();
@@ -991,6 +993,11 @@ export class Renderer {
           if (this.isShown(e.unitId)) await this.animateFlinch(e.unitId);
           break;
         case 'pose':
+          await this.animatePose(e.unitId);
+          break;
+        case 'treated':
+          if (this.isShown(e.unitId)) await this.animateTreat(e.unitId, e.targetId);
+          break;
         case 'deployed':
         case 'reinforcement':
         case 'evacuated':
@@ -1004,8 +1011,7 @@ export class Renderer {
           sfx(e.kind);
           break;
         case 'reload':
-          sfx('click', this.unitDist(e.unitId));
-          await this.animateReload(e.unitId);
+          await this.animateReload(e.unitId, !!e.launcher);
           break;
         case 'reaction':
         case 'panic':
@@ -1029,24 +1035,30 @@ export class Renderer {
   /** Падіння бійця (поранений/загиблий). */
   private async animateFall(id: string): Promise<void> {
     const m = this.units.get(id);
-    if (!m) return;
-    const r0 = m.body.rotation.x;
-    const y0 = m.body.position.y;
-    setTimeout(() => sfx('thud', this.sdist(m.root.position)), 330);
-    await this.anim.tween(380, (t) => {
-      const k = t * t;
-      m.body.rotation.x = r0 + (-Math.PI / 2 - r0) * k;
-      m.body.position.y = y0 + Math.sin(t * Math.PI) * 0.08;
-    });
+    const u = this.state.units.find((x) => x.id === id);
+    if (!m || !u) return;
+    const from = m.pose;
+    const to = poseFor('standing', 'carry', u.status);
+    m.weapon.setEnabled(false);
+    // Спершу підгинаються коліна, потім тіло падає на спину.
+    const buckle = from.bodyRot === 0 ? lerpPose({ ...from, gripL: 0, gripR: 0 }, { ...to, bodyRot: -0.25, body: [0, 0, -0.05], hipsY: 0.3, torso: [0.35, 0.2, 0], footL: from.footL, footR: from.footR, knee: 1 }, 1) : null;
+    if (buckle) await this.blend(m, buckle, 170);
+    const mid = m.pose;
+    setTimeout(() => sfx('thud', this.sdist(m.root.position)), 200 / this.anim.speed);
+    await this.anim.tween(260, (t) => setPose(m, lerpPose(mid, to, t * t)));
   }
 
   /** Здригання від влучання. */
   private async animateFlinch(id: string): Promise<void> {
     const m = this.units.get(id);
     if (!m) return;
-    const r0 = m.torso.rotation.x;
-    await this.anim.tween(160, (t) => (m.torso.rotation.x = r0 - Math.sin(t * Math.PI) * 0.35));
-    m.torso.rotation.x = r0;
+    const p0 = m.pose;
+    const side = Math.random() < 0.5 ? -1 : 1;
+    await this.anim.tween(190, (t) => {
+      const k = Math.sin(t * Math.PI);
+      setPose(m, { ...p0, hipsY: p0.hipsY - (p0.bodyRot ? 0 : k * 0.04), torso: [p0.torso[0] - k * 0.3, p0.torso[1] + k * 0.25 * side, p0.torso[2]], head: [p0.head[0] + k * 0.3, p0.head[1]] });
+    });
+    setPose(m, p0);
   }
 
   private syncUnit(id: string): void {
@@ -1071,7 +1083,7 @@ export class Renderer {
       return;
     }
     m.root.position = cellWorld(u.pos, groundHeight(this.state.map, u.pos));
-    applyPose(m, u.stance, u.weaponState, u.status);
+    applyPose(m, u.stance, u.weaponState, u.status, !!u.carrying);
     this.updateBeam(u, m);
   }
 
@@ -1108,42 +1120,99 @@ export class Renderer {
     return true;
   }
 
-  private face(m: UnitModel, from: Vector3, to: Vector3): void {
-    if (Math.abs(to.x - from.x) + Math.abs(to.z - from.z) > 1e-3) m.root.rotation.y = Math.atan2(to.x - from.x, to.z - from.z);
-  }
-
-  private async animateMove(id: string, path: Cell[], mode: string): Promise<void> {
+  private async animateMove(id: string, path: Cell[], mode: MoveMode): Promise<void> {
     const m = this.units.get(id);
     const u = this.state.units.find((x) => x.id === id);
-    if (!m || !u) return;
-    const per = mode === 'fast' ? 110 : mode === 'careful' ? 230 : 160;
+    if (!m || !u || path.length < 2) return;
+    const per = u.stance === 'prone' ? 380 : mode === 'fast' ? 165 : mode === 'careful' ? 330 : u.stance === 'crouched' ? 290 : 235;
     const enemyVisibleNow = u.side !== this.viewSide;
+    const cyc = cyclesPerCell(u.stance, mode);
+    const start = m.pose;
+    let done = 0; // пройдено клітинок
+    let steps = 0;
     for (let i = 1; i < path.length; i++) {
       const a = cellWorld(path[i - 1], groundHeight(this.state.map, path[i - 1]));
       const b = cellWorld(path[i], groundHeight(this.state.map, path[i]));
-      this.face(m, a, b);
+      const yaw0 = m.root.rotation.y;
+      const turn = this.yawDelta(yaw0, a, b);
       if (enemyVisibleNow) m.root.setEnabled(path[i].z <= this.viewLevel && this.visibleCellForViewer(path[i]));
-      const legL = m.legL.parent!;
-      const legR = m.legR.parent!;
-      if (m.root.isEnabled()) sfx('step', this.sdist(b) + (mode === 'careful' ? 12 : 0));
-      await this.anim.tween(per, (t) => {
+      const len = Math.hypot(b.x - a.x, b.z - a.z) || 1; // діагональ довша — кроків більше
+      await this.anim.tween(per * len, (t) => {
         m.root.position = Vector3.Lerp(a, b, t);
-        // Хода: ноги, легке підстрибування тіла й похитування корпусу.
-        const sw = Math.sin(t * Math.PI * 2);
-        if (u.stance === 'standing') {
-          (legL as any).rotation.x = sw * 0.55;
-          (legR as any).rotation.x = -sw * 0.55;
-          m.body.position.y = Math.abs(sw) * 0.035;
-          m.torso.rotation.y = sw * 0.06;
-        } else if (u.stance === 'crouched') {
-          (legL as any).rotation.x = -1.35 + sw * 0.25;
-          (legR as any).rotation.x = 0.35 - sw * 0.25;
-          m.body.position.y = Math.abs(sw) * 0.015;
-        } else m.body.position.z = -0.3 + sw * 0.04;
+        m.root.rotation.y = yaw0 + turn * ease(Math.min(1, t * 2.2));
+        const dist = done + t * len;
+        const phase = dist * cyc;
+        const step = Math.floor(phase * 2);
+        if (step > steps) {
+          steps = step;
+          if (m.root.isEnabled()) sfx('step', this.sdist(b) + (mode === 'careful' || u.stance !== 'standing' ? 12 : 0));
+        }
+        const p = movePose(u.stance, mode, u.weaponState, phase, !!u.carrying);
+        setPose(m, dist < 0.5 ? lerpPose(start, p, ease(dist / 0.5)) : p);
       });
+      done += len;
     }
-    applyPose(m, u.stance, u.weaponState, u.status);
+    if (m.root.isEnabled()) await this.blend(m, poseFor(u.stance, u.weaponState, u.status, !!u.carrying), 170);
+    applyPose(m, u.stance, u.weaponState, u.status, !!u.carrying);
     if (u.side === this.viewSide) this.select(u);
+  }
+
+  /** Найкоротший поворот від поточного кута до напрямку a → b. */
+  private yawDelta(yaw: number, a: Vector3, b: Vector3): number {
+    if (Math.abs(b.x - a.x) + Math.abs(b.z - a.z) < 1e-3) return 0;
+    const d = Math.atan2(b.x - a.x, b.z - a.z) - yaw;
+    return Math.atan2(Math.sin(d), Math.cos(d));
+  }
+
+  /** Плавно перейти до пози (і, якщо задано, повернутися на кут). */
+  private async blend(m: UnitModel, to: Pose, ms: number, turn = 0): Promise<void> {
+    const from = m.pose;
+    const yaw0 = m.root.rotation.y;
+    await this.anim.tween(ms, (t) => {
+      const k = ease(t);
+      setPose(m, lerpPose(from, to, k));
+      if (turn) m.root.rotation.y = yaw0 + turn * k;
+    });
+  }
+
+  /** Зміна пози, стану зброї або повороту: встати, присісти, лягти, підняти зброю, розвернутися. */
+  private async animatePose(id: string): Promise<void> {
+    const u = this.state.units.find((x) => x.id === id);
+    const m = this.units.get(id);
+    const rebuild = !!m && (m.root.metadata?.nvgUp ?? false) !== !!u?.nvgUp;
+    if (!u?.pos || !m || rebuild || u.status !== 'active' || !this.isShown(id)) {
+      this.syncUnit(id);
+      return;
+    }
+    const to = poseFor(u.stance, u.weaponState, u.status, !!u.carrying);
+    const d = facingRotation(facingOf(u)) - m.root.rotation.y;
+    const turn = Math.atan2(Math.sin(d), Math.cos(d));
+    const lying = Math.abs(to.bodyRot - m.pose.bodyRot) > 0.1;
+    if (lying) {
+      // Лягти / встати — через упор на коліно.
+      await this.blend(m, { ...poseFor('crouched', u.weaponState), torso: [0.6, 0, 0], hipsY: 0.24 }, 230, turn);
+      await this.blend(m, to, 270);
+    } else if (JSON.stringify(to) !== JSON.stringify(m.pose) || Math.abs(turn) > 0.01) await this.blend(m, to, 240, turn);
+    this.syncUnit(id);
+  }
+
+  /** Прицілитися в точку, виконати дію, повернутися до звичайної пози. */
+  private async withAim(id: string, to: Point, act: (m: UnitModel | null, aim: Pose) => Promise<void>): Promise<void> {
+    const m = this.units.get(id);
+    const u = this.state.units.find((x) => x.id === id);
+    if (!m || !u?.pos || !this.isShown(id)) return act(null, poseFor('standing', 'high'));
+    const at = pointWorld(to);
+    const o = m.root.position;
+    const pitch = -Math.atan2(at.y - (o.y + (u.stance === 'prone' ? 0.2 : u.stance === 'crouched' ? 0.7 : 0.9)), Math.hypot(at.x - o.x, at.z - o.z) || 1);
+    const aim = aimPose(u.stance, pitch);
+    await this.blend(m, aim, 190, this.yawDelta(m.root.rotation.y, o, at));
+    await act(m, aim);
+    await this.blend(m, poseFor(u.stance, u.weaponState, 'active', !!u.carrying), 200);
+  }
+
+  /** Світова точка в координатах корпусу бійця. */
+  private torsoPoint(m: UnitModel, p: V3): Vector3 {
+    return Vector3.TransformCoordinates(new Vector3(...p), m.torso.computeWorldMatrix(true));
   }
 
   /** Чи видно клітинку глядачу (для показу руху противника). */
@@ -1193,69 +1262,70 @@ export class Renderer {
   }
 
   private async animateFire(e: Extract<SimEvent, { t: 'fired' }>): Promise<void> {
-    const m = this.units.get(e.unitId);
     const from = pointWorld(e.from);
     const shooter = this.state.units.find((x) => x.id === e.unitId);
     const w = shooter?.inventory.primary ? itemDef<WeaponDefinition>(shooter.inventory.primary.defId) : null;
     const snd: Sfx = !w ? 'rifle' : w.category === 'lmg' ? 'lmg' : w.category === 'marksman' ? 'dmr' : 'rifle';
     const dist = this.sdist(from);
-    if (m && e.shots.length) this.face(m, m.root.position, pointWorld(e.shots[0].to));
     const shooterShown = this.isShown(e.unitId);
-    for (const sh of e.shots) {
-      const to = pointWorld(sh.to);
-      const flash = CreateSphere('flash', { diameter: 0.22, segments: 4 }, this.scene);
-      flash.material = this.fxMat;
-      flash.position = from;
-      flash.isPickable = false;
-      flash.setEnabled(shooterShown);
-      if (shooter?.inVehicle) vehicleGunSfx(dist, 1);
-      else sfx(snd, dist);
-      // Віддача: корпус відкидає назад.
-      if (m && shooterShown) {
-        const r0 = m.torso.rotation.x;
-        void this.anim.tween(90, (t) => (m.torso.rotation.x = r0 + Math.sin(t * Math.PI) * 0.12)).then(() => (m.torso.rotation.x = r0));
+    if (!e.shots.length) return;
+    await this.withAim(e.unitId, e.shots[0].to, async (m, aim) => {
+      const muzzle = m ? this.muzzleOf(m, from) : from;
+      for (const sh of e.shots) {
+        const to = pointWorld(sh.to);
+        const flash = CreateSphere('flash', { diameter: 0.13, segments: 6 }, this.scene);
+        flash.material = this.fxMat;
+        flash.position = muzzle;
+        flash.isPickable = false;
+        flash.setEnabled(shooterShown);
+        if (shooter?.inVehicle) vehicleGunSfx(dist, 1);
+        else sfx(snd, dist);
+        // Віддача: зброя б'є назад у плече, ствол підкидає.
+        if (m) {
+          void this.anim.tween(85, (t) => {
+            const r = Math.sin(t * Math.PI);
+            const back = rotate([0, 0, -0.045 * r], aim.gunRot);
+            setPose(m, { ...aim, gun: [aim.gun[0] + back[0], aim.gun[1] + back[1], aim.gun[2] + back[2]], gunRot: [aim.gunRot[0] - 0.05 * r, aim.gunRot[1], aim.gunRot[2]], torso: [aim.torso[0] - 0.05 * r, aim.torso[1], aim.torso[2]] });
+          });
+        }
+        const len = Vector3.Distance(muzzle, to);
+        const g = new GeoBuilder().box(0, 0, len / 2, 0.035, 0.035, len, [1, 0.9, 0.4]);
+        const tracer = g.build('tracer', this.scene, this.fxMat);
+        tracer.isPickable = false;
+        tracer.position = muzzle;
+        tracer.lookAt(to);
+        const impact = new GeoBuilder();
+        for (let i = 0; i < 4; i++) impact.box((Math.random() - 0.5) * 0.2, Math.random() * 0.15, (Math.random() - 0.5) * 0.2, 0.06, 0.06, 0.06, sh.hitUnit ? [0.8, 0.1, 0.1] : [0.75, 0.7, 0.6]);
+        const puff = impact.build('impact', this.scene, this.fxMat);
+        puff.position = to;
+        puff.isPickable = false;
+        await this.anim.tween(70, (t) => {
+          tracer.scaling.z = t;
+        });
+        flash.dispose();
+        await this.anim.tween(70, (t) => {
+          tracer.scaling.z = 1 - t;
+          tracer.position = Vector3.Lerp(muzzle, to, t);
+          puff.scaling.setAll(1 + t);
+        });
+        tracer.dispose();
+        puff.dispose();
       }
-      const len = Vector3.Distance(from, to);
-      const g = new GeoBuilder().box(0, 0, len / 2, 0.035, 0.035, len, [1, 0.9, 0.4]);
-      const tracer = g.build('tracer', this.scene, this.fxMat);
-      tracer.isPickable = false;
-      tracer.position = from;
-      tracer.lookAt(to);
-      const impact = new GeoBuilder();
-      for (let i = 0; i < 4; i++) impact.box((Math.random() - 0.5) * 0.2, Math.random() * 0.15, (Math.random() - 0.5) * 0.2, 0.06, 0.06, 0.06, sh.hitUnit ? [0.8, 0.1, 0.1] : [0.75, 0.7, 0.6]);
-      const puff = impact.build('impact', this.scene, this.fxMat);
-      puff.position = to;
-      puff.isPickable = false;
-      await this.anim.tween(70, (t) => {
-        tracer.scaling.z = t;
-      });
-      flash.dispose();
-      await this.anim.tween(70, (t) => {
-        tracer.scaling.z = 1 - t;
-        tracer.position = Vector3.Lerp(from, to, t);
-        puff.scaling.setAll(1 + t);
-      });
-      tracer.dispose();
-      puff.dispose();
-    }
-    await this.anim.wait(80);
+      await this.anim.wait(80);
+    });
   }
 
-  private async animateGrenade(from: Point, to: Point): Promise<void> {
-    const a = pointWorld(from);
-    const b = pointWorld(to);
-    const g = CreateSphere('nade', { diameter: 0.14, segments: 4 }, this.scene);
-    const mat = makeMaterial(this.scene, 'nadeMat');
-    mat.diffuseColor = new Color3(0.2, 0.25, 0.15);
-    g.material = mat;
-    const hgt = Math.max(1.5, Vector3.Distance(a, b) * 0.35);
-    await this.anim.tween(450, (t) => {
+  private async animateGrenade(a: Vector3, b: Vector3): Promise<void> {
+    const g = this.grenadeMesh();
+    g.scaling.setAll(1.25);
+    const hgt = Math.max(0.7, Vector3.Distance(a, b) * 0.3);
+    await this.anim.tween(Math.max(380, Math.min(800, 300 + Vector3.Distance(a, b) * 45)), (t) => {
       const p = Vector3.Lerp(a, b, t);
       p.y += Math.sin(t * Math.PI) * hgt;
       g.position = p;
+      g.rotation.set(t * 14, 0, t * 9); // перекидається в польоті
     });
     g.dispose();
-    mat.dispose();
   }
 
   /** Скид: боєприпас відділяється з-під дрона й падає вертикально з прискоренням, злегка хитаючись. */
@@ -1333,11 +1403,165 @@ export class Renderer {
     parts.forEach((m) => m.dispose());
   }
 
-  private async animateReload(id: string): Promise<void> {
+  private async animateReload(id: string, launcher = false): Promise<void> {
     const m = this.units.get(id);
-    if (!m) return;
-    const y0 = m.weapon.position.y;
-    await this.anim.tween(300, (t) => (m.weapon.position.y = y0 - Math.sin(t * Math.PI) * 0.12));
+    const u = this.state.units.find((x) => x.id === id);
+    if (!m || !u || !this.isShown(id)) return;
+    const base = poseFor(u.stance, u.stance === 'prone' ? 'high' : 'low');
+    // Зброя перед грудьми, трохи нахилена — видно магазин.
+    const prone = u.stance === 'prone';
+    const work: Pose = prone ? { ...base, torso: [-0.1, 0, 0.12] } : { ...base, torso: [base.torso[0] + 0.08, 0.12, 0], head: [0.35, -0.1], gun: [0.06, 0.33, 0.17], gunRot: [-0.25, -0.35, 0.25] };
+    if (launcher) work.gunRot = [...base.gunRot];
+    await this.blend(m, work, 180);
+    const well = this.gunPoint(work, [0, -0.15, 0.21]);
+    const pouch: V3 = prone ? [-0.16, 0.2, 0.1] : [-0.12, 0.14, 0.16];
+    const at = (h: V3): Pose => ({ ...work, handL: h, gripL: 0 });
+    sfx('click', this.unitDist(id));
+    if (launcher) {
+      await this.blend(m, at(pouch), 260);
+      await this.blend(m, at([-0.02, 0.45, 0.3]), 300);
+      await this.blend(m, at(well), 220);
+    } else {
+      const inv = u.inventory.primary;
+      const magG = new GeoBuilder();
+      magG.smooth = true;
+      if (inv) buildWeaponGeo(new GeoBuilder(), inv.defId, inv.mods, inv.magazine?.defId ?? null, magG);
+      const hand = magG.build('magInHand', this.scene, this.sideMat(u.side));
+      hand.isPickable = false;
+      hand.parent = m.torso;
+      hand.rotation.set(...work.gunRot);
+      // Магазин у руці: зсув сітки такий, щоб горловина була в кисті.
+      const follow = () => {
+        const o = rotate([0, -0.15, 0.21], work.gunRot);
+        const h = m.pose.handL;
+        hand.position.set(h[0] - o[0], h[1] - o[1], h[2] - o[2]);
+      };
+      const obs = this.scene.onBeforeRenderObservable.add(follow);
+      await this.blend(m, at(well), 130);
+      m.mag.setEnabled(false);
+      follow();
+      await this.blend(m, at(pouch), 230); // старий магазин — у підсумок
+      await this.anim.wait(60);
+      await this.blend(m, at(well), 240); // новий — у горловину
+      m.mag.setEnabled(true);
+      this.scene.onBeforeRenderObservable.remove(obs);
+      hand.dispose();
+      // Затвор: права рука тягне назад.
+      const bolt = this.gunPoint(work, [0.05, 0.03, 0.2]);
+      const back = this.gunPoint(work, [0.05, 0.03, 0.07]);
+      await this.blend(m, { ...work, handR: bolt, gripR: 0 }, 110);
+      await this.blend(m, { ...work, handR: back, gripR: 0 }, 80);
+    }
+    await this.blend(m, poseFor(u.stance, u.weaponState, 'active', !!u.carrying), 190);
+  }
+
+  /** Точка зброї (її координати) у просторі корпусу для пози p. */
+  private gunPoint(p: Pose, at: V3): V3 {
+    const r = rotate(at, p.gunRot);
+    return [p.gun[0] + r[0], p.gun[1] + r[1], p.gun[2] + r[2]];
+  }
+
+  /** Дульний зріз у світі; якщо він далеко від лінії вогню (стрільба з-за кута) — точка пострілу. */
+  private muzzleOf(m: UnitModel, from: Vector3): Vector3 {
+    m.root.computeWorldMatrix(true);
+    const p = this.torsoPoint(m, this.gunPoint(m.pose, [0, 0.012, 0.72]));
+    return Vector3.Distance(p, from) < 1.1 ? p : from;
+  }
+
+  /** Кидок гранати рукою: замах, кидок, граната вилітає з кисті. */
+  private async animateThrow(id: string, from: Point, to: Point): Promise<void> {
+    const m = this.units.get(id);
+    const u = this.state.units.find((x) => x.id === id);
+    if (!m || !u?.pos || !this.isShown(id)) {
+      sfx('throw', this.sdist(pointWorld(from)));
+      return this.animateGrenade(pointWorld(from), pointWorld(to));
+    }
+    const prone = u.stance === 'prone';
+    const base = poseFor(prone ? 'prone' : u.stance, 'low');
+    const turn = this.yawDelta(m.root.rotation.y, m.root.position, pointWorld(to));
+    const nade = this.grenadeMesh();
+    nade.parent = m.torso;
+    const inHand = this.scene.onBeforeRenderObservable.add(() => nade.position.set(m.pose.handR[0], m.pose.handR[1] + 0.03, m.pose.handR[2] + 0.02));
+    // Ліва рука тримає зброю, права дістає гранату з пояса.
+    const grab: Pose = { ...base, handR: [0.2, 0.08, 0.1], gripR: 0 };
+    const wind: Pose = prone
+      ? { ...base, torso: [-0.4, 0.2, 0.2], handR: [0.42, 0.55, -0.1], gripR: 0 }
+      : { ...base, torso: [-0.2, 0.75, 0], head: [0, -0.7], handR: [0.4, 0.62, -0.2], gripR: 0, footL: [-0.1, base.footL[1], 0.17], footR: [0.12, base.footR[1], -0.17] };
+    const release: Pose = prone
+      ? { ...base, torso: [-0.3, -0.2, -0.05], handR: [0.2, 0.75, 0.1], gripR: 0 }
+      : { ...wind, torso: [0.3, -0.35, 0], head: [-0.2, 0.3], handR: [0.2, 0.62, 0.34], hipsY: base.hipsY - 0.02 };
+    await this.blend(m, grab, 200, turn);
+    await this.blend(m, wind, 230);
+    await this.blend(m, release, 110);
+    sfx('throw', this.sdist(m.root.position));
+    m.root.computeWorldMatrix(true);
+    const hand = this.torsoPoint(m, release.handR);
+    this.scene.onBeforeRenderObservable.remove(inHand);
+    nade.dispose();
+    void this.blend(m, poseFor(u.stance, u.weaponState, 'active', !!u.carrying), 330);
+    await this.animateGrenade(hand, pointWorld(to));
+  }
+
+  /** Постріл із гранатомета: труба на плече, пуск, труба опускається. */
+  private async animateLauncher(id: string, from: Point, to: Point): Promise<void> {
+    const shot = async () => {
+      sfx('rocket', this.sdist(pointWorld(from)));
+      await this.animateRocket(from, to);
+    };
+    await this.withAim(id, to, async (m, aim) => {
+      if (!m) return shot();
+      const g = new GeoBuilder();
+      g.smooth = true;
+      g.prism(0, 0, 0.12, 0.075, 0.075, 0.95, 12, [0.27, 0.3, 0.2]);
+      g.prism(0, 0, -0.34, 0.11, 0.11, 0.1, 12, [0.2, 0.22, 0.16]);
+      g.prism(0, -0.09, 0.16, 0.035, 0.05, 0.1, 6, [0.2, 0.17, 0.12], Math.PI / 2);
+      const tube = g.build('tube', this.scene, this.sideMat());
+      tube.isPickable = false;
+      tube.parent = m.torso;
+      tube.rotation.set(...aim.gunRot);
+      const o = this.gunPoint({ ...aim, gun: [0, 0, 0] }, [0, 0, 0.05]);
+      tube.position.set(0.13 + o[0], 0.52 + o[1], o[2]);
+      m.weapon.setEnabled(false);
+      const at = (z: number, y: number): V3 => {
+        const r = rotate([0, y, z], aim.gunRot);
+        return [tube.position.x + r[0], tube.position.y + r[1], tube.position.z + r[2]];
+      };
+      const hold: Pose = { ...aim, handR: at(0.16, -0.12), handL: at(0.33, -0.05), gripL: 0, gripR: 0 };
+      await this.blend(m, hold, 160);
+      void this.anim.tween(160, (t) => setPose(m, { ...hold, torso: [hold.torso[0] - Math.sin(t * Math.PI) * 0.12, hold.torso[1], hold.torso[2]] }));
+      await shot();
+      tube.dispose();
+      m.weapon.setEnabled(true);
+    });
+  }
+
+  /** Допомога пораненому: медик на коліні, працює руками. */
+  private async animateTreat(id: string, targetId: string): Promise<void> {
+    const m = this.units.get(id);
+    const u = this.state.units.find((x) => x.id === id);
+    const t = this.state.units.find((x) => x.id === targetId);
+    if (!m || !u?.pos) return;
+    const self = id === targetId;
+    const turn = t?.pos && !self ? this.yawDelta(m.root.rotation.y, m.root.position, cellWorld(t.pos, groundHeight(this.state.map, t.pos))) : 0;
+    const base = poseFor(u.stance === 'prone' ? 'prone' : 'crouched', 'carry');
+    const lean = base.bodyRot ? base.torso[0] : self ? 0.3 : 0.55;
+    const work = (k: number): Pose => ({ ...base, torso: [lean, 0, 0], head: [base.bodyRot ? -0.6 : 0.25, 0], handL: [-0.1 + k * 0.05, self ? 0.02 : 0.16, 0.28 - k * 0.05], handR: [0.1 - k * 0.04, (self ? 0.02 : 0.16) + k * 0.07, 0.28] });
+    await this.blend(m, work(0), 240, turn);
+    const w0 = work(0);
+    const w1 = work(1);
+    await this.anim.tween(720, (q) => setPose(m, lerpPose(w0, w1, (1 - Math.cos(q * Math.PI * 6)) / 2)));
+    await this.blend(m, poseFor(u.stance, u.weaponState, u.status, !!u.carrying), 240);
+    this.syncUnit(id);
+  }
+
+  private grenadeMesh(): Mesh {
+    const g = new GeoBuilder();
+    g.smooth = true;
+    g.ellipsoid(0, 0, 0, 0.032, 0.042, 0.032, [0.22, 0.27, 0.16], 12, 8);
+    g.prism(0, 0.045, 0, 0.02, 0.02, 0.03, 6, [0.6, 0.6, 0.58], Math.PI / 2);
+    const mesh = g.build('nade', this.scene, this.sideMat());
+    mesh.isPickable = false;
+    return mesh;
   }
 
   /** Знімок поточних ключів клітинок під бійцями (для UI). */

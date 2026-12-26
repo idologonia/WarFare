@@ -178,7 +178,7 @@ export function resolveUgl(ctx: Ctx, u: Unit, target: Cell): void {
   if (cellAt(s.map, cand)?.floor && canLobTo(s, u, cand)) land = cand;
   const from = eyePoint(s, u.pos!, 'standing');
   const at = cellCenter(land, groundHeight(s.map, land) + 0.15);
-  ctx.ev.push({ t: 'grenade', unitId: u.id, from, to: at });
+  ctx.ev.push({ t: 'grenade', unitId: u.id, from, to: at, gl: true });
   u.stats_mission.grenades++;
   explode(ctx, land, at, L().ugl, u);
 }
